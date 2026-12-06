@@ -1,0 +1,38 @@
+groups:
+  - name: agent-production-signals
+    rules:
+      - alert: AgentErrorRateHigh
+        expr: |
+          (
+            sum(rate(agent_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(agent_requests_total[5m])), 0.001)
+          ) > 0.05
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Agent error rate is above 5%
+          description: Check recent tool failures and the agent's downstream dependencies.
+
+      - alert: AgentLatencyP95High
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(agent_request_duration_seconds_bucket{route="/invoke"}[5m]))
+          ) > 2
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Agent p95 latency is above 2 seconds
+          description: Inspect model, tool, and retrieval spans for the slow dependency.
+
+      - alert: AgentTokenCostSpike
+        expr: increase(agent_token_cost_usd_total[5m]) > 0.05
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Estimated token spend exceeded $0.05 in five minutes
+          description: Check token usage and investigate unexpected prompt or response growth.
