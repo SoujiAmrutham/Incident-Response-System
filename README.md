@@ -1,5 +1,12 @@
 # Agent Observability & Incident Response
 
+## Production operations review
+
+See [OPERATIONS_REVIEW.md](OPERATIONS_REVIEW.md) for the architecture decision,
+observability and query plan, initial SLIs/SLOs, cost controls, and on-call
+responsibilities. Supporting artifacts: [CANARY_ROLLBACK.md](CANARY_ROLLBACK.md),
+[RUNBOOK.md](RUNBOOK.md), and [POSTMORTEM_TEMPLATE.md](POSTMORTEM_TEMPLATE.md).
+
 A runnable reference stack for instrumenting a production-style agent workflow.
 The demo captures OpenTelemetry spans for policy evaluation, memory retrieval,
 model calls, and tool calls; exports traces to Jaeger; exposes Prometheus

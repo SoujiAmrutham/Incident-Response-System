@@ -1,45 +1,80 @@
-# Incident runbook: false-positive policy regression
+# Agent incident-response runbook
 
-## Trigger
+## Common response
 
-Use this runbook when users report harmless requests being blocked or the
-`AgentErrorRateHigh` / `AgentLatencyP95High` alert fires after an agent release.
-The `false_positive` sample mode intentionally simulates a false-positive
-policy decision; it is for testing only.
+For any scenario, acknowledge the alert, note start time and affected release,
+and identify an incident lead if customer impact is ongoing. Use the Grafana
+dashboard at `http://localhost:3000` for traffic, errors, p95, and estimated
+cost; inspect traces in Jaeger at `http://localhost:16686` by service
+`incident-response-agent`. Follow request -> policy -> retrieval -> model ->
+tool spans and correlate with non-sensitive release/version labels. Do not
+copy prompts, completions, personal information, or secrets into tickets.
+Pause rollout while investigating a suspected release regression.
 
-## Triage
+## 1. False-positive policy regression or model drift
 
-1. Acknowledge the alert and note its start time, affected release, and request
-   examples. Do not copy prompts containing personal or secret data into tickets.
-2. Open the **Agent Observability** Grafana dashboard at
-   `http://localhost:3000`. Compare request volume, error rate, p95 latency, and
-   estimated token cost against the prior period.
-3. Open Jaeger at `http://localhost:16686`, select
-   `incident-response-agent`, and inspect `agent.request` traces. Check the
-   `policy.evaluate` decision/reason, then retrieval, model, and tool spans.
-4. Determine whether the change is a policy regression, an upstream/tool
-   failure, or expected traffic/cost growth. Correlate by time and scenario;
-   never infer correctness from aggregate metrics alone.
+**Signals:** increased reviewed benign denials, lower evaluation score,
+complaints, drift in labeled task outcomes, or a sudden policy-decision
+distribution change. A deny count alone is not proof of false positives.
 
-## Mitigation and recovery
+1. Compare policy/model/prompt/index versions and quality labels with the
+   control cohort and last known-good release. Inspect `policy.evaluate`
+   attributes and approved, redacted evaluation examples.
+2. Halt promotion. Have the policy/model owner review severity and verify
+   whether the behavior is a real regression or expected guardrail behavior.
+3. If confirmed, route to last known-good compatible versions. Do not disable
+   safety controls ad hoc. Escalate potential unsafe output or action to the
+   incident lead immediately.
+4. Replay critical allow/deny and task-success cases offline. Resume only when
+   evaluations pass and a fresh canary meets [promotion gates](CANARY_ROLLBACK.md).
 
-1. If a release introduced the regression, pause rollout and roll back to the
-   last known-good version. If rollback is unavailable, disable the affected
-   policy rule only through the approved change path; do not bypass safety
-   controls ad hoc.
-2. Notify the incident lead and support team, and record the mitigation and
-   customer impact in the incident log.
-3. Replay the affected evaluation cases in a safe environment. Confirm benign
-   requests are allowed, genuinely disallowed requests remain blocked, and
-   errors/latency/cost return to baseline.
-4. Resolve the alert only after the signal remains healthy for at least 15
-   minutes. Add a regression test and update the policy before resuming rollout.
+## 2. Latency regression
+
+**Signals:** `AgentLatencyP95High`, breached p95/p99 SLO, increased timeouts,
+or rising duration in a model/tool/retrieval child span.
+
+1. Confirm impact and compare p50/p95/p99 with request volume and the control
+   version. Use trace duration to find whether model, retrieval, tool, or queue
+   time dominates.
+2. Check dependency health, saturation, retries, model-region/version changes,
+   retrieval index behavior, and recent rollout/config changes.
+3. Stop promotion. Reduce optional expensive work or shift traffic to a
+   healthy dependency only through an approved safe fallback; retain policy
+   enforcement and idempotency for tools.
+4. Roll back if the p95 breach persists for 10 minutes or impacts critical
+   workflows. Verify recovery against SLO and critical evaluations before
+   closing.
+
+## 3. Cost spike
+
+**Signals:** `AgentTokenCostSpike`, spend above tenant/request budget, tokens
+per request increase, or provider billing differs from the estimated metric.
+
+1. Establish whether the increase is due to traffic, tokens/request, retries,
+   model mix, or output/retrieval growth. Compare estimate with authoritative
+   provider billing; the local demo values are illustrative only.
+2. Inspect model spans for input/output usage and version metadata. Use the
+   billing system for tenant attribution; avoid customer IDs as Prometheus
+   labels.
+3. Halt rollout if candidate cost is outside its gate. Apply approved token
+   limits, timeouts, retry limits, or safe degradation of optional work.
+   Never disable required policy checks to reduce cost.
+4. Roll back a release-linked spike. Verify cost/request and task quality
+   recover together; document budget owner and any customer impact.
+
+## Recovery and review
+
+Resolve alerts only after the relevant signals are healthy for at least
+15 minutes and the incident lead agrees. Preserve redacted version identifiers,
+queries, and trace IDs. Create a [post-mortem](POSTMORTEM_TEMPLATE.md), add
+regression cases, assign corrective-action owners, and update canary thresholds
+or this runbook where evidence requires.
 
 ## Safe local alert exercise
 
-Start the stack, then send repeated requests with
-`{"prompt":"sample","scenario":"error"}` to `/invoke` to exercise the error
-signal, or `{"prompt":"sample","scenario":"slow"}` to exercise latency. Alerts
-need multiple samples and their configured `for` durations before firing.
-Restore normal traffic after the exercise. The stack is a local demo and does
-not send notifications to an external paging service.
+With the demo stack running, send repeated `{"prompt":"sample","scenario":"error"}`
+requests to `/invoke` to exercise errors, or use `scenario:"slow"` for latency.
+The Prometheus rules need enough samples and their configured hold time to
+fire. `scenario:"false_positive"` produces a reviewable simulated block.
+Restore normal traffic after testing. The local demo does not page an external
+on-call service.
